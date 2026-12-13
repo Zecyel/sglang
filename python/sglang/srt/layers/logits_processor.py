@@ -661,6 +661,8 @@ class LogitsProcessor(nn.Module):
         self.use_fp32_lm_head_output = getattr(
             config, "enable_lm_head_output_fp32", False
         )
+        self.use_sm12x_bf16_head = envs.SGLANG_OPT_SM12X_BF16_LM_HEAD.get()
+        self._logged_sm12x_head = False
         if self.use_attn_tp_group:
             self.attn_tp_size = get_parallel().attn_tp_size
             self.do_tensor_parallel_all_gather = (
@@ -1890,6 +1892,23 @@ class LogitsProcessor(nn.Module):
                 lhs = hidden_states.to(lm_head.weight.dtype)
                 if out is not None and out.dtype == lm_head.weight.dtype:
                     logits = torch.matmul(lhs, lm_head.weight.T, out=out)
+                elif self.use_sm12x_bf16_head and not self.use_fp32_lm_head_output:
+                    from sglang.srt.layers.quantization.unquant import (
+                        sm12x_bf16_lm_head,
+                        sm12x_bf16_lm_head_applies,
+                    )
+
+                    if sm12x_bf16_lm_head_applies(lhs, lm_head.weight):
+                        logits = sm12x_bf16_lm_head(lhs, lm_head.weight)
+                        if not self._logged_sm12x_head:
+                            logger.info(
+                                "SM12x BF16 LM head active: %s x %s",
+                                lhs.shape,
+                                lm_head.weight.shape,
+                            )
+                            self._logged_sm12x_head = True
+                    else:
+                        logits = torch.matmul(lhs, lm_head.weight.T)
                 else:
                     logits = torch.matmul(lhs, lm_head.weight.T)
         else:
