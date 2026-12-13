@@ -3715,6 +3715,14 @@ class KVCacheConfigurator:
 
         # Loaded weights (target + draft) can exceed the static budget
         if rest_memory <= 0:
+            if self.mambaish_config is not None and not get_memory().enable_unified_memory:
+                raise ValueError(
+                    f"No GPU memory for the KV cache under "
+                    f"--mem-fraction-static={get_schedule().mem_fraction_static}: "
+                    f"{rest_memory:.3f} GiB remaining after Mamba state and other "
+                    f"reservations. Review --max-mamba-cache-size and the static "
+                    f"memory budget. Mamba reservations can change with the budget."
+                )
             # The multimodal reservation and the draft KV ring come out of the
             # budget at any fraction, so the fraction has to leave room for them
             # as well as for the weights.
