@@ -98,6 +98,7 @@ def calculate_metrics(
     ttfts: List[float] = []
     e2e_latencies: List[float] = []
     retokenized_itls: List[float] = []
+    chunk_sizes: List[List[int]] = []
 
     use_retokenized_itl = (
         accept_length is not None
@@ -120,12 +121,16 @@ def calculate_metrics(
             if output_len > 1:
                 tpots.append((outputs[i].latency - outputs[i].ttft) / (output_len - 1))
             if use_retokenized_itl:
+                chunk_sizes.append([])
                 for k, itl in enumerate(outputs[i].itl):
                     num_tokens = len(
                         tokenizer.encode(
                             outputs[i].text_chunks[k], add_special_tokens=False
                         )
                     )
+                    chunk_sizes[-1].append(num_tokens)
+                    if not num_tokens:
+                        continue
                     adjusted_itl = itl / num_tokens
                     retokenized_itls.extend([adjusted_itl] * num_tokens)
             else:
@@ -160,20 +165,21 @@ def calculate_metrics(
         tokens_per_second = np.zeros(duration_seconds)
         concurrent_requests_per_second = np.zeros(duration_seconds)
 
-        for output in outputs:
-            if not output.success:
-                continue
-
+        for index, output in enumerate(successful_outputs):
             token_times = [output.start_time + output.ttft]
             current_time = token_times[0]
             for itl_value in output.itl:
                 current_time += itl_value
                 token_times.append(current_time)
 
-            for token_time in token_times:
+            for event, token_time in enumerate(token_times):
                 second_bucket = int(token_time - min_start_time)
                 if 0 <= second_bucket < duration_seconds:
-                    tokens_per_second[second_bucket] += 1
+                    tokens_per_second[second_bucket] += (
+                        chunk_sizes[index][event - 1]
+                        if use_retokenized_itl and event
+                        else 1
+                    )
 
             request_start_second = int(output.start_time - min_start_time)
             request_end_second = int(
